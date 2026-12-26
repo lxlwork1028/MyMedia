@@ -1,0 +1,42 @@
+# Runtime configs, databases, and personal media
+config.ini
+*.ini.tmp
+data/
+info/
+tools/
+bin/
+dist/
+_build/
+_toolchain/
+
+# Python
+__pycache__/
+*.py[cod]
+*.log
+
+# Android / Gradle
+.gradle/
+**/build/
+local.properties
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# Large binaries / media
+*.exe
+*.zip
+*.mp4
+*.mkv
+*.avi
+*.wmv
+*.mov
+*.ts
+*.srt
+*.vtt
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

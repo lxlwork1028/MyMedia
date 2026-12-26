@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>初始化设置 - 私人影音库</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body style="display:flex; align-items:center; justify-content:center; min-height:100vh; padding:20px; background:radial-gradient(circle at 25% 15%, #1d1842, #090b10 55%);">
+  <div class="login-card" style="max-width:460px;">
+    <div class="brand" style="padding:0 0 14px;">
+      <div class="brand-mark">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg>
+      </div>
+      <div>
+        <div class="brand-name">私人影音库 · 首次设置</div>
+        <div class="brand-sub">MyMedia v1.1 · 明文配置保存至 config.ini</div>
+      </div>
+    </div>
+
+    <div style="margin-bottom:14px; padding:10px 12px; border-radius:9px; background:rgba(124,92,255,0.14); border:1px solid rgba(124,92,255,0.3); color:#ddd6fe; font-size:12.5px;">
+      请设置访问用户名、密码及默认媒体目录。所有配置均以明文写入同目录 <code>config.ini</code>，后续可随时修改。
+    </div>
+
+    <div id="errBox" style="display:none; margin-bottom:12px; padding:9px 12px; border-radius:9px; background:rgba(244,63,94,0.15); border:1px solid rgba(244,63,94,0.4); color:#fecdd3; font-size:13px;"></div>
+
+    <form id="setupForm" autocomplete="off">
+      <div class="field">
+        <label for="username">管理员用户名</label>
+        <input id="username" class="input" type="text" required minlength="2" maxlength="32" value="admin">
+      </div>
+
+      <label class="check-row" style="margin-top:0;">
+        <input id="skipPw" type="checkbox">
+        <span>暂不设置密码（局域网免登录直接打开）</span>
+      </label>
+
+      <div id="pwFields" class="grid-2">
+        <div class="field">
+          <label for="password">访问密码（明文保存）</label>
+          <input id="password" class="input" type="password" placeholder="至少 4 位" minlength="4">
+        </div>
+        <div class="field">
+          <label for="confirm">确认密码</label>
+          <input id="confirm" class="input" type="password" placeholder="再次输入" minlength="4">
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="mediaDir">默认媒体目录</label>
+        <input id="mediaDir" class="input" type="text" placeholder="例如：D:\Movies">
+        <div class="field-hint">刮削结果将保存在该目录的子目录 <code>/info</code> 中；进入后可继续新增更多目录。</div>
+      </div>
+
+      <label class="check-row">
+        <input id="allowLan" type="checkbox" checked>
+        <span>允许局域网其他设备 / Kodi 访问（0.0.0.0）</span>
+      </label>
+
+      <button id="submitBtn" class="btn btn-primary" type="submit" style="width:100%; margin-top:6px; padding:10px;">完成初始化并进入</button>
+    </form>
+  </div>
+
+  <script>
+    const errBox = document.getElementById('errBox');
+    const skipPw = document.getElementById('skipPw');
+    const pwFields = document.getElementById('pwFields');
+    const pwInput = document.getElementById('password');
+    const cfInput = document.getElementById('confirm');
+
+    function showErr(m) { errBox.textContent = m; errBox.style.display = 'block'; }
+    function updatePwState() {
+      const dis = skipPw.checked;
+      pwFields.style.opacity = dis ? '0.45' : '1';
+      pwInput.disabled = dis; cfInput.disabled = dis;
+      pwInput.required = !dis; cfInput.required = !dis;
+    }
+    skipPw.addEventListener('change', updatePwState);
+    updatePwState();
+
+    fetch('/api/setup/info').then(r => r.json()).then(d => {
+      if (d.initialized) { location.href = '/'; return; }
+      if (d.default_username) document.getElementById('username').value = d.default_username;
+      if (d.default_media_dirs && d.default_media_dirs.length) document.getElementById('mediaDir').value = d.default_media_dirs[0];
+      document.getElementById('allowLan').checked = d.default_allow_lan !== false;
+    }).catch(() => {});
+
+    document.getElementById('setupForm').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      errBox.style.display = 'none';
+      const payload = {
+        username: document.getElementById('username').value.trim(),
+        password: pwInput.value,
+        confirm_password: cfInput.value,
+        skip_password: skipPw.checked,
+        media_dir: document.getElementById('mediaDir').value.trim(),
+        allow_lan: document.getElementById('allowLan').checked,
+      };
+      if (!payload.skip_password && payload.password !== payload.confirm_password) {
+        showErr('两次输入的密码不一致');
+        return;
+      }
+      const btn = document.getElementById('submitBtn');
+      btn.disabled = true; btn.textContent = '正在保存...';
+      try {
+        const res = await fetch('/api/setup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showErr(data.error || '初始化失败');
+          btn.disabled = false; btn.textContent = '完成初始化并进入';
+          return;
+        }
+        location.href = '/';
+      } catch (e) {
+        showErr('无法连接服务，请确认程序正在运行');
+        btn.disabled = false; btn.textContent = '完成初始化并进入';
+      }
+    });
+  </script>
+</body>
+</html>

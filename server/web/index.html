@@ -1,0 +1,453 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>私人影音库 · MyMedia</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="app" id="appRoot">
+    <div id="sidebarBackdrop" class="sidebar-backdrop"></div>
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-mark">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg>
+        </div>
+        <div>
+          <div class="brand-name">私人影音库</div>
+          <div class="brand-sub" id="sideVersion">MyMedia v1.0</div>
+        </div>
+      </div>
+
+      <nav class="nav-section" id="navMenu">
+        <button class="nav-btn active" data-view="all"><span class="nav-left">全部影片</span><span class="nav-badge" id="cntAll">0</span></button>
+        <button class="nav-btn" data-view="favorites"><span class="nav-left">收藏影片</span><span class="nav-badge" id="cntFavorites">0</span></button>
+        <button class="nav-btn" data-view="actors"><span class="nav-left">按演员分类</span><span class="nav-badge" id="cntActors">0</span></button>
+        <button class="nav-btn" data-view="makers"><span class="nav-left">按片商</span><span class="nav-badge" id="cntMakers">0</span></button>
+        <button class="nav-btn" data-view="series"><span class="nav-left">按系列</span><span class="nav-badge" id="cntSeries">0</span></button>
+        <button class="nav-btn" data-view="genres"><span class="nav-left">按标签</span><span class="nav-badge" id="cntGenres">0</span></button>
+        <button class="nav-btn" data-view="sub"><span class="nav-left">中文字幕</span><span class="nav-badge" id="cntSub">0</span></button>
+        <button class="nav-btn" data-view="unscraped"><span class="nav-left">未刮削</span><span class="nav-badge" id="cntUnscraped">0</span></button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="status-box">
+          <div class="status-row">
+            <span><span class="dot" id="dotScraper"></span><span id="txtScraper">刮削引擎</span></span>
+            <span><span class="dot" id="dotDlna"></span><span id="txtDlna">DLNA</span></span>
+          </div>
+          <div class="status-progress" id="sideProgress">就绪</div>
+        </div>
+
+        <div class="side-actions">
+          <button class="btn btn-secondary btn-sm" id="btnScan">扫描目录</button>
+          <button class="btn btn-secondary btn-sm" id="btnScrapeAll">刮削全部</button>
+        </div>
+        <button class="btn btn-secondary btn-sm" id="btnScrapeSubs" style="width:100%;">批量刮削中文字幕</button>
+        <button class="btn btn-secondary btn-sm" id="btnTranslateAll" style="width:100%;">全部翻译为中文</button>
+        <button class="btn btn-primary btn-sm" id="btnOpenSettings" style="width:100%;">媒体库与设置</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="btnToggleMenu" class="btn btn-ghost btn-sm menu-toggle" aria-label="展开或折叠菜单" title="展开或折叠导航栏">☰</button>
+          <div class="search-wrap">
+            <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+            <input id="searchInput" class="search-input" type="search" placeholder="搜索番号、片名、演员、片商或标签...">
+          </div>
+        </div>
+        <div class="topbar-right">
+          <select id="sortSelect" class="select" aria-label="排序方式">
+            <option value="added_desc">最新入库</option>
+            <option value="date_desc">发行日期 ↓</option>
+            <option value="date_asc">发行日期 ↑</option>
+            <option value="code_asc">番号 A-Z</option>
+            <option value="code_desc">番号 Z-A</option>
+            <option value="score_desc">评分最高</option>
+            <option value="played_desc">最近观看</option>
+            <option value="size_desc">文件大小 ↓</option>
+          </select>
+          <button class="btn btn-ghost btn-sm" id="btnLogout" style="display:none;">退出登录</button>
+        </div>
+      </header>
+
+      <div class="content">
+        <div id="actorBannerMount"></div>
+
+        <div class="view-header">
+          <div>
+            <h1 class="view-title" id="viewTitle">全部影片</h1>
+            <p class="view-sub" id="viewSub">正在加载媒体库...</p>
+          </div>
+          <div id="viewExtraActions"></div>
+        </div>
+
+        <div id="contentMount"></div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Movie Detail Modal -->
+  <div id="detailModal" class="modal-backdrop">
+    <div class="modal" id="detailCard"></div>
+  </div>
+
+  <!-- Built-in Video Player -->
+  <div id="playerOverlay" class="player-backdrop">
+    <div class="player-bar">
+      <div class="player-title" id="playerTitle">正在播放</div>
+      <div class="player-controls">
+        <select id="playerQuality" class="select player-quality" aria-label="画质选择" title="切换原画直链或 FFmpeg 实时转码">
+          <option value="direct">原画 (直链)</option>
+          <option value="1080p">1080p (4M)</option>
+          <option value="720p">720p (2M)</option>
+          <option value="480p">480p (1M)</option>
+          <option value="360p">360p (0.6M)</option>
+        </select>
+        <button class="btn btn-secondary btn-sm" id="btnRotatePlayer" title="横屏旋转至全屏">旋转全屏</button>
+        <button class="btn btn-secondary btn-sm" id="btnCopyPlaySub" style="display:none;">复制字幕链接</button>
+        <button class="btn btn-secondary btn-sm" id="btnCopyPlayUrl">复制播放直链</button>
+        <button class="btn btn-primary btn-sm" id="btnClosePlayer">关闭</button>
+      </div>
+    </div>
+    <div class="player-wrap">
+      <video id="videoEl" controls autoplay playsinline preload="metadata"></video>
+      <div class="player-hint" id="playerHint" style="display:none;"></div>
+      <div class="player-error" id="playerError">浏览器无法解码此视频格式，可切换右上角画质（如 720p 转码）或复制直链到 PotPlayer / VLC / Kodi 播放。</div>
+    </div>
+  </div>
+
+  <!-- Manual Candidate Picker Modal -->
+  <div id="candModal" class="modal-backdrop">
+    <div class="modal md">
+      <div class="modal-header">
+        <h3 class="modal-title">手动搜索并切换刮削源</h3>
+        <button class="modal-close" data-close="candModal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="input-group" style="margin-bottom:14px;">
+          <input id="candQuery" class="input" type="text" placeholder="输入番号（如 ADN-424）">
+          <button id="btnCandSearch" class="btn btn-primary">搜索</button>
+        </div>
+        <div id="candResults"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Edit Metadata Modal -->
+  <div id="editModal" class="modal-backdrop">
+    <div class="modal md">
+      <div class="modal-header">
+        <h3 class="modal-title">编辑影片信息（保存到 /info 目录）</h3>
+        <button class="modal-close" data-close="editModal">&times;</button>
+      </div>
+      <form id="editForm">
+        <div class="modal-body">
+          <div class="grid-2">
+            <div class="field"><label>番号</label><input id="edCode" class="input" type="text"></div>
+            <div class="field"><label>发行日期 (YYYY-MM-DD)</label><input id="edDate" class="input" type="text"></div>
+          </div>
+          <div class="field"><label>片名</label><input id="edTitle" class="input" type="text"></div>
+          <div class="field"><label>演员（多位用逗号分隔）</label><input id="edActors" class="input" type="text" placeholder="例如：岬ななみ, 大槻ひびき"></div>
+          <div class="grid-2">
+            <div class="field"><label>片商</label><input id="edMaker" class="input" type="text"></div>
+            <div class="field"><label>系列</label><input id="edSeries" class="input" type="text"></div>
+          </div>
+          <div class="grid-2">
+            <div class="field"><label>导演</label><input id="edDirector" class="input" type="text"></div>
+            <div class="field"><label>时长（分钟） / 评分</label>
+              <div class="input-group">
+                <input id="edRuntime" class="input" type="number" min="0" placeholder="分钟">
+                <input id="edScore" class="input" type="number" min="0" max="10" step="0.1" placeholder="评分">
+              </div>
+            </div>
+          </div>
+          <div class="field"><label>标签（用逗号分隔）</label><input id="edGenres" class="input" type="text"></div>
+          <div class="field"><label>简介</label><textarea id="edSummary" class="textarea"></textarea></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close="editModal">取消</button>
+          <button type="submit" class="btn btn-primary">保存并写入 /info</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settingsModal" class="modal-backdrop">
+    <div class="modal md">
+      <div class="modal-header">
+        <h3 class="modal-title">媒体库与系统设置（config.ini 明文保存）</h3>
+        <button class="modal-close" data-close="settingsModal">&times;</button>
+      </div>
+      <div class="modal-tabs">
+        <button class="modal-tab active" data-pane="paneLib">媒体目录</button>
+        <button class="modal-tab" data-pane="paneScraper">刮削与字幕</button>
+        <button class="modal-tab" data-pane="paneTranscode">转码与优化</button>
+        <button class="modal-tab" data-pane="paneBackup">备份与导入</button>
+        <button class="modal-tab" data-pane="paneServer">DLNA / Kodi / 访问</button>
+      </div>
+      <form id="settingsForm">
+        <div class="modal-body">
+          <div id="paneLib" class="tab-pane active">
+            <div class="field">
+              <label>已添加的媒体文件夹</label>
+              <div id="dirList" class="dir-list"></div>
+              <div class="input-group">
+                <input id="newDirInput" class="input" type="text" placeholder="输入文件夹完整路径，如 E:\Videos">
+                <button type="button" class="btn btn-secondary" id="btnAddDir">添加</button>
+              </div>
+              <div id="dirCheckHint" class="field-hint">刮削结果将保存在每个媒体文件夹的子目录 <code>/info</code> 内。</div>
+            </div>
+            <div class="grid-2">
+              <div class="field"><label>刮削子目录名</label><input id="cfgInfoSub" class="input" type="text"></div>
+              <div class="field"><label>最小文件大小 (MB)</label><input id="cfgMinSize" class="input" type="number" min="0"></div>
+            </div>
+            <div class="grid-2">
+              <div class="field"><label>定时扫描间隔（秒，0=关闭）</label><input id="cfgScanInt" class="input" type="number" min="0"></div>
+              <div class="field"><label>支持扩展名</label><input id="cfgExts" class="input" type="text"></div>
+            </div>
+            <label class="check-row"><input id="cfgAutoScrape" type="checkbox"><span>扫描到新影片后自动刮削</span></label>
+            <div class="field"><label>最近扫描日志</label><div id="scanLogsBox" class="info-file-box" style="max-height:110px; overflow:auto; white-space:pre-line;">-</div></div>
+          </div>
+
+          <div id="paneScraper" class="tab-pane">
+            <div class="field">
+              <label>刮削模式</label>
+              <select id="cfgScrapeMode" class="select" style="width:100%;">
+                <option value="builtin">内置 MetaTube 引擎（推荐，无需额外部署）</option>
+                <option value="external">对接外部 MetaTube Server</option>
+                <option value="local_only">仅读取本地 /info 目录（不联网）</option>
+              </select>
+            </div>
+            <div class="grid-2">
+              <div class="field"><label>外部 MetaTube 地址</label><input id="cfgExtUrl" class="input" type="text" placeholder="http://127.0.0.1:8080"></div>
+              <div class="field"><label>外部 MetaTube Token</label><input id="cfgExtTok" class="input" type="text" placeholder="留空表示无令牌"></div>
+            </div>
+            <div class="grid-2">
+              <div class="field"><label>刮削代理（auto/direct/URL）</label><input id="cfgProxy" class="input" type="text" placeholder="auto"></div>
+              <div class="field"><label>单次超时（秒）</label><input id="cfgTimeout" class="input" type="number" min="5" max="120"></div>
+            </div>
+            <div class="field-hint" id="effProxyHint" style="margin:-6px 0 12px;"></div>
+            <div class="field"><label>刮削源优先级（逗号分隔）</label><input id="cfgProviders" class="input" type="text"></div>
+            <label class="check-row"><input id="cfgFetchAvatars" type="checkbox"><span>自动下载演员头像到 <code>info/actors/</code></span></label>
+            <label class="check-row"><input id="cfgFetchFanart" type="checkbox"><span>自动下载横版背景图 (<code>-fanart.jpg</code>)</span></label>
+            <label class="check-row"><input id="cfgAutoSubs" type="checkbox"><span>刮削影片时自动刮削中文字幕（保存到 <code>info/番号.srt</code>）</span></label>
+            <div class="field"><label>中文字幕源优先级（逗号分隔）</label><input id="cfgSubSources" class="input" type="text" placeholder="subtitlecat,jav50,javbuzz"></div>
+            <hr style="border:none; border-top:1px solid var(--border); margin:16px 0 12px;">
+            <label class="check-row"><input id="cfgAutoTranslate" type="checkbox"><span>自动将日文片名、简介、片商、系列、标签翻译为简体中文（保留原名与演员名）</span></label>
+            <div class="field">
+              <label>翻译引擎</label>
+              <select id="cfgTransProvider" class="select" style="width:100%;">
+                <option value="auto">自动免费（MyMemory 免梯子优先，失败回退 Google）</option>
+                <option value="mymemory">MyMemory 免费翻译（免梯子直连，长文本自动分段）</option>
+                <option value="google_free">Google 免费翻译（走代理，限流自动回退 MyMemory）</option>
+                <option value="openai">OpenAI 兼容接口（自定义 AI 翻译）</option>
+              </select>
+            </div>
+            <div id="openaiTransGroup">
+              <div class="grid-2">
+                <div class="field"><label>API 地址</label><input id="cfgTransUrl" class="input" type="text" placeholder="https://api.openai.com/v1"></div>
+                <div class="field"><label>模型名</label><input id="cfgTransModel" class="input" type="text" placeholder="gpt-4o-mini"></div>
+              </div>
+              <div class="field"><label>API Key（明文保存在 config.ini）</label><input id="cfgTransKey" class="input" type="text" placeholder="sk-..."></div>
+            </div>
+          </div>
+
+          <div id="paneTranscode" class="tab-pane">
+            <label class="check-row"><input id="cfgTcEnabled" type="checkbox"><span>启用 FFmpeg 实时转码（提供 1080p / 720p / 480p / 360p HLS 外网画质）</span></label>
+            <div class="field">
+              <label>当前 FFmpeg 与编码器状态</label>
+              <div id="tcStatusBox" class="info-file-box">正在检测...</div>
+              <div style="margin-top:8px; display:flex; gap:8px; flex-wrap:wrap;">
+                <button type="button" class="btn btn-secondary btn-sm" id="btnReprobeFfmpeg">重新检测 FFmpeg / 核显</button>
+                <button type="button" class="btn btn-primary btn-sm" id="btnFaststartAll">一键优化全部末尾索引 MP4 (faststart)</button>
+              </div>
+              <div id="tcFaststartHint" class="field-hint">无损将 MP4 <code>moov</code> 索引移至文件头（几乎不占 CPU，需约 1.1 倍单文件临时磁盘空间）。</div>
+            </div>
+            <div class="grid-2">
+              <div class="field"><label>ffmpeg.exe 路径（auto 自动查找）</label><input id="cfgTcPath" class="input" type="text" placeholder="auto"></div>
+              <div class="field"><label>硬件加速模式</label>
+                <select id="cfgTcHw" class="select" style="width:100%;">
+                  <option value="auto">自动（优先 Intel QSV 核显）</option>
+                  <option value="qsv">强制 Intel QuickSync (J4125 推荐)</option>
+                  <option value="nvenc">NVIDIA 显卡 (NVENC)</option>
+                  <option value="amf">AMD 显卡 (AMF)</option>
+                  <option value="cpu">纯 CPU 软编 (libx264)</option>
+                </select>
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="field"><label>推荐外网默认画质</label>
+                <select id="cfgTcWanQuality" class="select" style="width:100%;">
+                  <option value="direct">原画 (直链)</option>
+                  <option value="1080p">1080p</option>
+                  <option value="720p">720p（推荐）</option>
+                  <option value="480p">480p</option>
+                  <option value="360p">360p</option>
+                </select>
+              </div>
+              <div class="field"><label>最大并发转码路数</label><input id="cfgTcMaxSess" class="input" type="number" min="1" max="6"></div>
+            </div>
+            <div class="grid-2">
+              <div class="field"><label>1080p 码率</label><input id="cfgTcBr1080" class="input" type="text" placeholder="4000k"></div>
+              <div class="field"><label>720p 码率</label><input id="cfgTcBr720" class="input" type="text" placeholder="2000k"></div>
+            </div>
+            <div class="grid-2">
+              <div class="field"><label>480p 码率</label><input id="cfgTcBr480" class="input" type="text" placeholder="1000k"></div>
+              <div class="field"><label>360p 码率</label><input id="cfgTcBr360" class="input" type="text" placeholder="600k"></div>
+            </div>
+            <div class="field-hint">提示：请将 <code>ffmpeg.exe</code> 与 <code>ffprobe.exe</code> 放在 <code>MyMedia.exe</code> 同目录的 <code>tools\</code> 文件夹下即可自动识别。</div>
+          </div>
+
+          <div id="paneBackup" class="tab-pane">
+            <div class="field">
+              <label>一键备份全部刮削内容（ZIP 包）</label>
+              <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+                <button type="button" class="btn btn-primary btn-sm" id="btnExportBackup">下载全部刮削备份 (.zip)</button>
+                <label class="check-row" style="margin:0;"><input id="chkBackupConfig" type="checkbox"><span>同时包含 config.ini</span></label>
+              </div>
+              <div class="field-hint">包含所有媒体目录下 <code>/info/</code> 内的 NFO、JSON、海报、背景图、字幕与演员头像。</div>
+            </div>
+
+            <div class="field" style="margin-top:16px;">
+              <label>从备份 ZIP 包手工导入 / 恢复</label>
+              <div style="display:flex; gap:10px; align-items:center;">
+                <button type="button" class="btn btn-secondary btn-sm" id="btnImportZip">选择 ZIP 备份文件并导入</button>
+                <span id="importZipStatus" class="field-hint" style="margin:0;">支持本软件导出的备份包或打包的 NFO/海报/字幕 ZIP</span>
+              </div>
+            </div>
+
+            <div class="field" style="margin-top:16px;">
+              <label>从本地文件夹批量导入刮削内容</label>
+              <div class="input-group">
+                <input id="importFolderInput" class="input" type="text" placeholder="例如：E:\MDC_Output">
+                <button type="button" class="btn btn-secondary" id="btnImportFolder">批量导入</button>
+              </div>
+              <div class="field-hint" id="importFolderHint">自动识别并复制文件夹中的 <code>.nfo/.json/-poster/-fanart/.srt/actors/</code> 到对应 <code>/info/</code> 目录并同步入库。</div>
+            </div>
+          </div>
+
+          <div id="paneServer" class="tab-pane">
+            <label class="check-row"><input id="cfgDlnaEnabled" type="checkbox"><span>启用 DLNA / UPnP 媒体服务器（Kodi / 电视自动发现）</span></label>
+            <label class="check-row"><input id="cfgDlnaAuth" type="checkbox"><span>DLNA / 视频字幕直链启用用户名密码验证（HTTP Basic，复用下方账号密码）</span></label>
+            <div class="field-hint" style="margin:-6px 0 12px;">注：老款电视等标准 DLNA 设备无法弹出登录框，开启后可能无法浏览；Kodi / VLC / 浏览器 / MyMedia 安卓客户端可正常验证。</div>
+            <div class="field"><label>DLNA 显示名称</label><input id="cfgDlnaName" class="input" type="text"></div>
+            <div class="grid-2">
+              <div class="field"><label>监听地址</label>
+                <select id="cfgHost" class="select" style="width:100%;">
+                  <option value="0.0.0.0">局域网可访问 (0.0.0.0)</option>
+                  <option value="127.0.0.1">仅本机访问 (127.0.0.1)</option>
+                </select>
+              </div>
+              <div class="field"><label>Web / DLNA 端口</label><input id="cfgPort" class="input" type="number" min="1" max="65535"></div>
+            </div>
+            <div class="grid-2">
+              <div class="field"><label>登录用户名</label><input id="cfgUser" class="input" type="text"></div>
+              <div class="field"><label>访问密码（明文，留空免登录）</label><input id="cfgPass" class="input" type="text" placeholder="留空直接打开"></div>
+            </div>
+            <div class="field">
+              <label>Kodi 对接方式</label>
+              <div class="info-file-box" id="kodiInfoBox">-</div>
+            </div>
+            <div class="field">
+              <label>配置文件位置 (明文 config.ini)</label>
+              <div class="info-file-box" id="cfgFilePath">-</div>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer between">
+          <button type="button" class="btn btn-danger-outline btn-sm" id="btnShutdown">退出服务</button>
+          <div style="display:flex; gap:8px;">
+            <button type="button" class="btn btn-secondary" data-close="settingsModal">关闭</button>
+            <button type="submit" class="btn btn-primary">保存设置</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Merge Actors Modal -->
+  <div id="mergeActorsModal" class="modal-backdrop">
+    <div class="modal sm">
+      <div class="modal-header">
+        <h3 class="modal-title">合并重复演员</h3>
+        <button class="modal-close" data-close="mergeActorsModal">&times;</button>
+      </div>
+      <form id="mergeActorsForm">
+        <div class="modal-body">
+          <div class="field">
+            <label>已选演员（点击可设为目标名称）</label>
+            <div id="mergeCandidates" class="tag-list"></div>
+          </div>
+          <div class="field">
+            <label>合并后的统一名称</label>
+            <input id="mergeTargetName" class="input" type="text" required placeholder="输入要保留的演员名">
+          </div>
+          <label class="check-row"><input id="mergeRememberAliases" type="checkbox" checked><span>记住旧名为别名（以后重新刮削自动合并）</span></label>
+          <div class="field-hint">合并后会把这些演员的全部作品归到同一个名字下，并自动同步更新对应影片的 <code>/info</code> 文件。</div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close="mergeActorsModal">取消</button>
+          <button type="submit" class="btn btn-primary">确认合并</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Rename Actor / Manage Aliases Modal -->
+  <div id="renameActorModal" class="modal-backdrop">
+    <div class="modal sm">
+      <div class="modal-header">
+        <h3 class="modal-title">重命名 / 别名管理</h3>
+        <button class="modal-close" data-close="renameActorModal">&times;</button>
+      </div>
+      <form id="renameActorForm">
+        <div class="modal-body">
+          <div class="field">
+            <label>新名称（若与其他演员同名会自动合并）</label>
+            <input id="renameTargetName" class="input" type="text" required>
+          </div>
+          <label class="check-row"><input id="renameRememberAlias" type="checkbox" checked><span>记住原名称为别名</span></label>
+          <div class="field" style="margin-top:12px;">
+            <label>已绑定的别名</label>
+            <div id="renameAliasList" class="alias-list"></div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close="renameActorModal">关闭</button>
+          <button type="submit" class="btn btn-primary">保存名称</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Login Overlay (shown only when access_password is set) -->
+  <div id="loginOverlay" class="login-overlay">
+    <div class="login-card">
+      <div class="brand" style="padding:0 0 18px;">
+        <div class="brand-mark"><svg width="18" height="18" viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg></div>
+        <div><div class="brand-name">私人影音库</div><div class="brand-sub">请输入访问账号与密码</div></div>
+      </div>
+      <form id="loginForm">
+        <div class="field"><label>用户名</label><input id="loginUser" class="input" type="text" required></div>
+        <div class="field"><label>密码</label><input id="loginPass" class="input" type="password" required></div>
+        <button class="btn btn-primary" type="submit" style="width:100%; margin-top:6px;">登录</button>
+      </form>
+    </div>
+  </div>
+
+  <input id="posterFileInput" type="file" accept="image/jpeg,image/png,image/webp" style="display:none;">
+  <input id="infoFileInput" type="file" accept=".nfo,.json,text/xml,application/json" style="display:none;">
+  <input id="subFileInput" type="file" accept=".srt,.vtt" style="display:none;">
+  <input id="backupZipInput" type="file" accept=".zip,application/zip" style="display:none;">
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script src="/hls.min.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
