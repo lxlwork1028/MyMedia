@@ -99,29 +99,44 @@ def _decode_text_auto(raw: bytes) -> str:
 class SessionStore:
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._tokens: dict[str, float] = {}
+        # tok -> {"exp": float, "role": "admin"|"temp", "username": str}
+        self._tokens: dict[str, dict] = {}
 
-    def create(self) -> str:
+    def create(self, role: str = "admin", username: str = "") -> str:
         tok = secrets.token_urlsafe(24)
         with self._lock:
-            self._tokens[tok] = time.time() + SESSION_TTL
+            self._tokens[tok] = {
+                "exp": time.time() + SESSION_TTL,
+                "role": role,
+                "username": username,
+            }
         return tok
 
-    def valid(self, tok: str | None) -> bool:
+    def get(self, tok: str | None) -> dict | None:
         if not tok:
-            return False
+            return None
         with self._lock:
-            exp = self._tokens.get(tok, 0.0)
-            if exp < time.time():
+            info = self._tokens.get(tok)
+            if not info or float(info.get("exp", 0.0)) < time.time():
                 self._tokens.pop(tok, None)
-                return False
-            self._tokens[tok] = time.time() + SESSION_TTL
-            return True
+                return None
+            info["exp"] = time.time() + SESSION_TTL
+            return dict(info)
+
+    def valid(self, tok: str | None) -> bool:
+        return self.get(tok) is not None
 
     def delete(self, tok: str | None) -> None:
         if tok:
             with self._lock:
                 self._tokens.pop(tok, None)
+
+    def revoke_user(self, username: str, role: str = "temp") -> int:
+        with self._lock:
+            stale = [t for t, info in self._tokens.items() if info.get("role") == role and info.get("username") == username]
+            for t in stale:
+                self._tokens.pop(t, None)
+            return len(stale)
 
 
 class AppContext:
@@ -181,17 +196,40 @@ def make_handler(ctx: AppContext):
             except Exception:
                 return None
 
-        def _is_authed(self) -> bool:
+        def _session_info(self) -> dict | None:
             if not ctx.config.auth_enabled:
-                return True
-            return ctx.sessions.valid(self._parse_cookie())
+                return {"role": "admin", "username": ctx.config.snapshot()["server"]["username"], "expires_at": ""}
+            tok = self._parse_cookie()
+            info = ctx.sessions.get(tok)
+            if not info:
+                return None
+            if info["role"] == "temp":
+                tu = ctx.config.get_active_temp_user(info["username"])
+                if not tu:
+                    ctx.sessions.delete(tok)
+                    return None
+                return {"role": "temp", "username": tu["username"], "expires_at": tu["expires_at"]}
+            return {"role": "admin", "username": info.get("username") or ctx.config.snapshot()["server"]["username"], "expires_at": ""}
+
+        def _is_authed(self) -> bool:
+            return self._session_info() is not None
+
+        def _is_admin(self) -> bool:
+            info = self._session_info()
+            return bool(info and info["role"] == "admin")
+
+        def _require_admin(self) -> bool:
+            if not self._is_admin():
+                self._send_json({"error": "临时账号无权限执行此操作", "code": "forbidden"}, 403)
+                return False
+            return True
 
         def _dlna_auth_ok(self) -> bool:
             if not ctx.config.auth_enabled:
                 return True
             if not ctx.config.snapshot()["dlna"].get("require_auth", False):
                 return True
-            if ctx.sessions.valid(self._parse_cookie()):
+            if self._session_info() is not None:
                 return True
             auth_hdr = (self.headers.get("Authorization") or "").strip()
             if auth_hdr.lower().startswith("basic "):
@@ -665,11 +703,14 @@ def make_handler(ctx: AppContext):
                 return
 
             if path == "/api/auth/status":
+                info = self._session_info()
                 self._send_json({
                     "initialized": ctx.config.is_initialized,
                     "auth_enabled": ctx.config.auth_enabled,
-                    "authenticated": self._is_authed(),
-                    "username": ctx.config.snapshot()["server"]["username"],
+                    "authenticated": info is not None,
+                    "username": info["username"] if info else ctx.config.snapshot()["server"]["username"],
+                    "role": info["role"] if info else "",
+                    "expires_at": info["expires_at"] if info else "",
                 })
                 return
 
@@ -677,11 +718,16 @@ def make_handler(ctx: AppContext):
             if not ctx.config.is_initialized:
                 self._send_json({"error": "尚未完成初始化设置", "code": "not_initialized"}, 403)
                 return
-            if not self._is_authed():
+            sess = self._session_info()
+            if sess is None:
                 self._send_json({"error": "请先登录", "code": "unauthorized"}, 401)
                 return
+            is_admin = sess["role"] == "admin"
 
             if path == "/api/backup/export":
+                if not is_admin:
+                    self._send_json({"error": "临时账号无权限执行此操作", "code": "forbidden"}, 403)
+                    return
                 include_cfg = q_one("include_config", "0") in ("1", "true", "yes")
                 zip_bytes, fname = export_backup_zip(ctx.config, ctx.db, include_config=include_cfg)
                 self._send_bytes(
@@ -696,12 +742,28 @@ def make_handler(ctx: AppContext):
                 facets = ctx.db.list_facets()
                 port = ctx.config.snapshot()["server"]["port"]
                 lan_ips = get_lan_ipv4_list()
+                sr_status = ctx.scanner.get_status()
+                if not is_admin:
+                    sr_status = {
+                        "scanning": False,
+                        "scraping": False,
+                        "current_item": "",
+                        "queue_size": 0,
+                        "last_scan_at": 0,
+                        "last_scan_summary": "",
+                        "scraped_ok": 0,
+                        "scraped_fail": 0,
+                        "logs": [],
+                    }
                 self._send_json({
                     "app_name": APP_NAME,
                     "version": APP_VERSION,
+                    "role": sess["role"],
+                    "username": sess["username"],
+                    "expires_at": sess["expires_at"],
                     "is_local": _is_loopback(self._client_ip()),
                     "stats": facets["stats"],
-                    "scanner": ctx.scanner.get_status(),
+                    "scanner": sr_status,
                     "scraper": ctx.scraper.get_status(),
                     "dlna": {
                         "enabled": bool(ctx.config.snapshot()["dlna"]["enabled"]),
@@ -710,10 +772,10 @@ def make_handler(ctx: AppContext):
                         "require_auth": bool(ctx.config.snapshot()["dlna"].get("require_auth", False)),
                     },
                     "transcode": ctx.transcoder.get_status() if ctx.transcoder else {"enabled": False, "ffmpeg_available": False},
-                    "lan_urls": [f"http://{ip}:{port}/" for ip in lan_ips],
+                    "lan_urls": [f"http://{ip}:{port}/" for ip in lan_ips] if is_admin else [],
                     "playlist_url": f"{self._base_url_for_client()}/kodi/playlist.m3u",
-                    "config_path": str(ctx.config.config_path),
-                    "media_dirs": ctx.config.snapshot()["library"]["media_dirs"],
+                    "config_path": str(ctx.config.config_path) if is_admin else "",
+                    "media_dirs": ctx.config.snapshot()["library"]["media_dirs"] if is_admin else [],
                 })
                 return
 
@@ -781,6 +843,8 @@ def make_handler(ctx: AppContext):
 
             m_cand = re.match(r"^/api/movies/(\d+)/candidates$", path)
             if m_cand:
+                if not self._require_admin():
+                    return
                 mv = ctx.db.get_movie(int(m_cand.group(1)))
                 if not mv:
                     self._send_json({"error": "影片不存在"}, 404)
@@ -794,7 +858,15 @@ def make_handler(ctx: AppContext):
                 return
 
             if path == "/api/settings":
+                if not self._require_admin():
+                    return
                 self._send_json({"settings": ctx.config.public_dict()})
+                return
+
+            if path == "/api/temp-users":
+                if not self._require_admin():
+                    return
+                self._send_json({"users": ctx.config.list_temp_users()})
                 return
 
             self._send_json({"error": "Not found"}, 404)
@@ -830,6 +902,8 @@ def make_handler(ctx: AppContext):
                     return
                 if not self._is_authed():
                     self._send_json({"error": "请先登录", "code": "unauthorized"}, 401)
+                    return
+                if not self._require_admin():
                     return
                 try:
                     length = int(self.headers.get("Content-Length") or "0")
@@ -884,7 +958,7 @@ def make_handler(ctx: AppContext):
                 ctx.config.complete_setup(username, password, media_dirs=dirs, allow_lan=allow_lan)
                 if dirs:
                     ctx.scanner.trigger_scan_async()
-                tok = ctx.sessions.create() if password else None
+                tok = ctx.sessions.create("admin", username) if password else None
                 self._send_json({"ok": True, "auth_enabled": bool(password)}, set_cookie=tok)
                 return
 
@@ -894,10 +968,15 @@ def make_handler(ctx: AppContext):
                     return
                 user = str(body.get("username") or "")
                 pw = str(body.get("password") or "")
-                if not ctx.config.check_credentials(user, pw):
-                    self._send_json({"error": "用户名或密码错误"}, 401)
+                auth_res = ctx.config.authenticate(user, pw)
+                if not auth_res:
+                    self._send_json({"error": "用户名或密码错误（或临时账号已过期/禁用）"}, 401)
                     return
-                self._send_json({"ok": True}, set_cookie=ctx.sessions.create())
+                role, authed_user, expires_at = auth_res
+                self._send_json(
+                    {"ok": True, "role": role, "username": authed_user, "expires_at": expires_at},
+                    set_cookie=ctx.sessions.create(role, authed_user),
+                )
                 return
 
             if path == "/api/logout":
@@ -908,8 +987,50 @@ def make_handler(ctx: AppContext):
             if not ctx.config.is_initialized:
                 self._send_json({"error": "尚未初始化", "code": "not_initialized"}, 403)
                 return
-            if not self._is_authed():
+            sess = self._session_info()
+            if sess is None:
                 self._send_json({"error": "请先登录", "code": "unauthorized"}, 401)
+                return
+
+            # Endpoints permitted for temporary users (playback control only)
+            if path == "/api/transcode/stop":
+                sid = str(body.get("session_id") or "").strip()
+                stopped = ctx.transcoder.stop_session(sid) if ctx.transcoder else False
+                self._send_json({"ok": True, "stopped": stopped})
+                return
+
+            m_prog = re.match(r"^/api/movies/(\d+)/progress$", path)
+            if m_prog:
+                mid = int(m_prog.group(1))
+                pos = float(body.get("position") or 0)
+                dur = float(body.get("duration") or 0)
+                ctx.db.update_progress(mid, pos, dur)
+                self._send_json({"ok": True})
+                return
+
+            m_played = re.match(r"^/api/movies/(\d+)/played$", path)
+            if m_played:
+                ctx.db.mark_played(int(m_played.group(1)))
+                self._send_json({"ok": True})
+                return
+
+            # Everything below is admin-only
+            if sess["role"] != "admin":
+                self._send_json({"error": "临时账号无权限执行此操作", "code": "forbidden"}, 403)
+                return
+
+            if path == "/api/temp-users":
+                ok, msg, user_obj = ctx.config.add_temp_user(
+                    username=str(body.get("username") or ""),
+                    password=str(body.get("password") or ""),
+                    expires_at=str(body.get("expires_at") or ""),
+                    note=str(body.get("note") or ""),
+                    enabled=bool(body.get("enabled", True)),
+                )
+                self._send_json(
+                    {"ok": ok, "message": msg, "user": user_obj, "users": ctx.config.list_temp_users()},
+                    status=200 if ok else 400,
+                )
                 return
 
             if path == "/api/scrape-subtitles":
@@ -920,12 +1041,6 @@ def make_handler(ctx: AppContext):
             if path == "/api/translate-all":
                 cnt = ctx.scanner.enqueue_translate_all(force=bool(body.get("force", False)))
                 self._send_json({"ok": True, "queued": cnt})
-                return
-
-            if path == "/api/transcode/stop":
-                sid = str(body.get("session_id") or "").strip()
-                stopped = ctx.transcoder.stop_session(sid) if ctx.transcoder else False
-                self._send_json({"ok": True, "stopped": stopped})
                 return
 
             if path == "/api/transcode/reprobe":
@@ -1102,20 +1217,7 @@ def make_handler(ctx: AppContext):
                 self._send_json({"ok": ok, "message": msg, "movie": ctx.db.get_movie(mid)}, status=200 if ok else 400)
                 return
 
-            m_prog = re.match(r"^/api/movies/(\d+)/progress$", path)
-            if m_prog:
-                mid = int(m_prog.group(1))
-                pos = float(body.get("position") or 0)
-                dur = float(body.get("duration") or 0)
-                ctx.db.update_progress(mid, pos, dur)
-                self._send_json({"ok": True})
-                return
-
-            m_played = re.match(r"^/api/movies/(\d+)/played$", path)
-            if m_played:
-                ctx.db.mark_played(int(m_played.group(1)))
-                self._send_json({"ok": True})
-                return
+            # (m_prog and m_played handled before admin gate above)
 
             m_fav = re.match(r"^/api/movies/(\d+)/favorite$", path)
             if m_fav:
@@ -1189,12 +1291,26 @@ def make_handler(ctx: AppContext):
             if not self._is_authed():
                 self._send_json({"error": "请先登录", "code": "unauthorized"}, 401)
                 return
+            if not self._require_admin():
+                return
 
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
             body, err = self._read_json()
             if err or body is None:
                 self._send_json({"error": err or "请求无效"}, 400)
+                return
+
+            m_tu = re.match(r"^/api/temp-users/([^/]+)$", path)
+            if m_tu:
+                uname = urllib.parse.unquote(m_tu.group(1))
+                ok, msg, user_obj = ctx.config.update_temp_user(uname, body)
+                if ok and user_obj and user_obj.get("status") != "active":
+                    ctx.sessions.revoke_user(uname, "temp")
+                self._send_json(
+                    {"ok": ok, "message": msg, "user": user_obj, "users": ctx.config.list_temp_users()},
+                    status=200 if ok else 400,
+                )
                 return
 
             m_movie = re.match(r"^/api/movies/(\d+)$", path)
@@ -1278,6 +1394,28 @@ def make_handler(ctx: AppContext):
                 })
                 return
 
+            self._send_json({"error": "Not found"}, 404)
+
+        # ---------- DELETE ----------
+        def do_DELETE(self) -> None:
+            if not self._is_authed():
+                self._send_json({"error": "请先登录", "code": "unauthorized"}, 401)
+                return
+            if not self._require_admin():
+                return
+            parsed = urllib.parse.urlparse(self.path)
+            path = parsed.path
+            m_tu = re.match(r"^/api/temp-users/([^/]+)$", path)
+            if m_tu:
+                uname = urllib.parse.unquote(m_tu.group(1))
+                ok, msg = ctx.config.delete_temp_user(uname)
+                if ok:
+                    ctx.sessions.revoke_user(uname, "temp")
+                self._send_json(
+                    {"ok": ok, "message": msg, "users": ctx.config.list_temp_users()},
+                    status=200 if ok else 404,
+                )
+                return
             self._send_json({"error": "Not found"}, 404)
 
     return Handler

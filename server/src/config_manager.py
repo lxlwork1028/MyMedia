@@ -7,10 +7,12 @@ import configparser
 import hmac
 import os
 import threading
+import time
+from datetime import datetime
 from pathlib import Path
 
 APP_NAME = "私人影音库 (MyMedia)"
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.5.1"
 
 DEFAULT_EXTENSIONS = ".mp4,.mkv,.avi,.wmv,.mov,.m4v,.webm,.ts,.flv,.mpg,.mpeg,.rmvb"
 DEFAULT_PROVIDERS = "FANZA,JAV321,JavBus,MGS,FALENO,DAHLIA,SOD,FC2,FC2DB,FC2PPVDB,HEYZO,1Pondo,Caribbeancom,TOKYO-HOT"
@@ -92,6 +94,57 @@ def _parse_int(
         return max(lo, min(hi, v))
     except ValueError:
         return default
+
+
+def _parse_expires_ts(raw: str) -> float | None:
+    s = (raw or "").strip()
+    if not s:
+        return None
+    s = s.replace("T", " ").replace("/", "-")
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            dt = datetime.strptime(s, fmt)
+            if fmt == "%Y-%m-%d":
+                dt = dt.replace(hour=23, minute=59, second=59)
+            return time.mktime(dt.timetuple())
+        except ValueError:
+            continue
+    return -1.0  # Sentinel for invalid format
+
+
+def _normalize_expires_str(raw: str) -> tuple[bool, str]:
+    s = (raw or "").strip()
+    if not s:
+        return True, ""
+    ts = _parse_expires_ts(s)
+    if ts is None:
+        return True, ""
+    if ts < 0:
+        return False, ""
+    return True, datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
+
+
+def _temp_user_view(u: dict, now: float | None = None) -> dict:
+    cur = time.time() if now is None else now
+    exp_str = str(u.get("expires_at") or "").strip()
+    exp_ts = _parse_expires_ts(exp_str)
+    expired = bool(exp_ts is not None and exp_ts >= 0 and cur > exp_ts)
+    enabled = bool(u.get("enabled", True))
+    if not enabled:
+        status = "disabled"
+    elif expired:
+        status = "expired"
+    else:
+        status = "active"
+    return {
+        "username": str(u.get("username") or ""),
+        "password": str(u.get("password") or ""),
+        "expires_at": exp_str,
+        "enabled": enabled,
+        "note": str(u.get("note") or ""),
+        "expired": expired,
+        "status": status,
+    }
 
 
 def _parse_dirs(raw: str) -> list[str]:
@@ -177,6 +230,7 @@ class ConfigManager:
                 "hls_bitrate_360p": "600k",
                 "auto_faststart": False,
             },
+            "temp_users": [],
         }
 
     def load(self) -> dict:
@@ -188,6 +242,7 @@ class ConfigManager:
                 return self.snapshot()
 
             p = configparser.ConfigParser(interpolation=None)
+            p.optionxform = str
             p.read(self.config_path, encoding="utf-8-sig")
 
             cfg["server"]["host"] = p.get("server", "host", fallback="0.0.0.0").strip() or "0.0.0.0"
@@ -255,6 +310,31 @@ class ConfigManager:
             cfg["transcode"]["hls_bitrate_360p"] = p.get("transcode", "hls_bitrate_360p", fallback="600k").strip() or "600k"
             cfg["transcode"]["auto_faststart"] = _parse_bool(p, "transcode", "auto_faststart", False)
 
+            temp_users: list[dict] = []
+            seen_tu: set[str] = set()
+            if p.has_section("temp_users"):
+                for _k, raw_val in p.items("temp_users"):
+                    parts = [pt.strip() for pt in (raw_val or "").split("|")]
+                    if len(parts) < 2:
+                        continue
+                    tu_name = parts[0]
+                    tu_pw = parts[1]
+                    tu_exp = parts[2] if len(parts) >= 3 else ""
+                    tu_enabled = (parts[3].lower() not in ("false", "0", "no", "off")) if len(parts) >= 4 else True
+                    tu_note = "|".join(parts[4:]) if len(parts) >= 5 else ""
+                    if not tu_name or not tu_pw or tu_name in seen_tu:
+                        continue
+                    seen_tu.add(tu_name)
+                    ok_exp, norm_exp = _normalize_expires_str(tu_exp)
+                    temp_users.append({
+                        "username": tu_name,
+                        "password": tu_pw,
+                        "expires_at": norm_exp if ok_exp else tu_exp,
+                        "enabled": tu_enabled,
+                        "note": tu_note,
+                    })
+            cfg["temp_users"] = temp_users
+
             self._data = cfg
             return self.snapshot()
 
@@ -264,6 +344,7 @@ class ConfigManager:
         d = self._data["dlna"]
         sc = self._data["scraper"]
         tc = self._data["transcode"]
+        tus = self._data.get("temp_users") or []
 
         b = lambda v: "true" if v else "false"
         dirs_line = ";".join(l["media_dirs"])
@@ -355,7 +436,14 @@ class ConfigManager:
             f"hls_bitrate_480p = {tc['hls_bitrate_480p']}\n"
             f"hls_bitrate_360p = {tc['hls_bitrate_360p']}\n"
             "# 扫描新 MP4 时是否自动无损执行 faststart（默认关闭，建议在 Web 设置里按需手动优化）\n"
-            f"auto_faststart = {b(tc['auto_faststart'])}\n"
+            f"auto_faststart = {b(tc['auto_faststart'])}\n\n"
+            "[temp_users]\n"
+            "# 临时用户（明文存放，仅可浏览和播放，无权修改设置/刮削/导出备份）\n"
+            "# 格式：user_N = 用户名|密码|过期时间(YYYY-MM-DD HH:MM，留空表示永久)|启用(true/false)|备注\n"
+            + "".join(
+                f"user_{idx} = {u['username']}|{u['password']}|{u.get('expires_at', '')}|{b(bool(u.get('enabled', True)))}|{u.get('note', '')}\n"
+                for idx, u in enumerate(tus, 1)
+            )
         )
         self.app_dir.mkdir(parents=True, exist_ok=True)
         tmp = self.config_path.with_suffix(".ini.tmp")
@@ -373,6 +461,7 @@ class ConfigManager:
                 "dlna": dict(self._data["dlna"]),
                 "scraper": dict(self._data["scraper"]),
                 "transcode": dict(self._data["transcode"]),
+                "temp_users": [dict(u) for u in (self._data.get("temp_users") or [])],
             }
 
     @property
@@ -409,13 +498,130 @@ class ConfigManager:
         return [s.strip().lower() for s in raw.split(",") if s.strip()]
 
     def check_credentials(self, username: str, password: str) -> bool:
+        return self.authenticate(username, password) is not None
+
+    def authenticate(self, username: str, password: str) -> tuple[str, str, str] | None:
+        """Return (role, username, expires_at) or None. role is 'admin' or 'temp'."""
+        u_clean = (username or "").strip()
         with self._lock:
             s = self._data["server"]
             if not s["access_password"]:
-                return True
-            u_ok = hmac.compare_digest(username.strip(), s["username"])
-            p_ok = hmac.compare_digest(password, s["access_password"])
-            return u_ok and p_ok
+                return ("admin", s["username"], "")
+            u_ok = hmac.compare_digest(u_clean, s["username"])
+            p_ok = hmac.compare_digest(password or "", s["access_password"])
+            if u_ok and p_ok:
+                return ("admin", s["username"], "")
+            now = time.time()
+            for tu in self._data.get("temp_users") or []:
+                if not hmac.compare_digest(u_clean, tu["username"]):
+                    continue
+                if not hmac.compare_digest(password or "", tu["password"]):
+                    continue
+                view = _temp_user_view(tu, now)
+                if view["status"] == "active":
+                    return ("temp", tu["username"], view["expires_at"])
+                return None
+            return None
+
+    def get_active_temp_user(self, username: str) -> dict | None:
+        with self._lock:
+            now = time.time()
+            for tu in self._data.get("temp_users") or []:
+                if tu["username"] == username:
+                    view = _temp_user_view(tu, now)
+                    return view if view["status"] == "active" else None
+            return None
+
+    def list_temp_users(self) -> list[dict]:
+        with self._lock:
+            now = time.time()
+            return [_temp_user_view(tu, now) for tu in (self._data.get("temp_users") or [])]
+
+    def _validate_temp_field(self, val: str, label: str) -> str | None:
+        if any(ch in val for ch in ("|", "\r", "\n")):
+            return f"{label}不能包含竖线 | 或换行符"
+        return None
+
+    def add_temp_user(
+        self,
+        username: str,
+        password: str,
+        expires_at: str = "",
+        note: str = "",
+        enabled: bool = True,
+    ) -> tuple[bool, str, dict | None]:
+        u = (username or "").strip()
+        pw = password or ""
+        nt = (note or "").strip()
+        if len(u) < 2 or len(u) > 32:
+            return False, "临时用户名长度需在 2 到 32 个字符之间", None
+        if len(pw) < 4 or len(pw) > 64:
+            return False, "临时密码长度需在 4 到 64 个字符之间", None
+        for val, lbl in ((u, "用户名"), (pw, "密码"), (nt, "备注")):
+            err = self._validate_temp_field(val, lbl)
+            if err:
+                return False, err, None
+        ok_exp, norm_exp = _normalize_expires_str(expires_at)
+        if not ok_exp:
+            return False, "有效期格式无效（示例：2027-01-06 23:59，留空表示永久）", None
+        with self._lock:
+            if u == self._data["server"]["username"]:
+                return False, "临时用户名不能与管理员用户名相同", None
+            tus = self._data.setdefault("temp_users", [])
+            if any(x["username"] == u for x in tus):
+                return False, f"临时用户「{u}」已存在", None
+            entry = {
+                "username": u,
+                "password": pw,
+                "expires_at": norm_exp,
+                "enabled": bool(enabled),
+                "note": nt,
+            }
+            tus.append(entry)
+            self._write_locked()
+            return True, f"已添加临时用户「{u}」", _temp_user_view(entry)
+
+    def update_temp_user(self, username: str, updates: dict) -> tuple[bool, str, dict | None]:
+        target_name = (username or "").strip()
+        with self._lock:
+            tus = self._data.setdefault("temp_users", [])
+            found = next((x for x in tus if x["username"] == target_name), None)
+            if not found:
+                return False, f"未找到临时用户「{target_name}」", None
+            if "password" in updates and updates["password"] is not None:
+                pw = str(updates["password"])
+                if len(pw) < 4 or len(pw) > 64:
+                    return False, "临时密码长度需在 4 到 64 个字符之间", None
+                err = self._validate_temp_field(pw, "密码")
+                if err:
+                    return False, err, None
+                found["password"] = pw
+            if "expires_at" in updates and updates["expires_at"] is not None:
+                ok_exp, norm_exp = _normalize_expires_str(str(updates["expires_at"]))
+                if not ok_exp:
+                    return False, "有效期格式无效（示例：2027-01-06 23:59，留空表示永久）", None
+                found["expires_at"] = norm_exp
+            if "note" in updates and updates["note"] is not None:
+                nt = str(updates["note"]).strip()
+                err = self._validate_temp_field(nt, "备注")
+                if err:
+                    return False, err, None
+                found["note"] = nt
+            if "enabled" in updates and updates["enabled"] is not None:
+                found["enabled"] = bool(updates["enabled"])
+            self._write_locked()
+            return True, f"已更新临时用户「{target_name}」", _temp_user_view(found)
+
+    def delete_temp_user(self, username: str) -> tuple[bool, str]:
+        target_name = (username or "").strip()
+        with self._lock:
+            tus = self._data.setdefault("temp_users", [])
+            before = len(tus)
+            self._data["temp_users"] = [x for x in tus if x["username"] != target_name]
+            if len(self._data["temp_users"]) == before:
+                return False, f"未找到临时用户「{target_name}」"
+            self._write_locked()
+            return True, f"已删除临时用户「{target_name}」"
 
     def get_extensions(self) -> set[str]:
         raw = self.snapshot()["library"]["video_extensions"]

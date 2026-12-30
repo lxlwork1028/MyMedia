@@ -190,6 +190,7 @@
         <button class="modal-tab" data-pane="paneTranscode">转码与优化</button>
         <button class="modal-tab" data-pane="paneBackup">备份与导入</button>
         <button class="modal-tab" data-pane="paneServer">DLNA / Kodi / 访问</button>
+        <button class="modal-tab" data-pane="paneTempUsers">临时用户</button>
       </div>
       <form id="settingsForm">
         <div class="modal-body">
@@ -357,6 +358,49 @@
             <div class="field">
               <label>配置文件位置 (明文 config.ini)</label>
               <div class="info-file-box" id="cfgFilePath">-</div>
+            </div>
+          </div>
+
+          <div id="paneTempUsers" class="tab-pane">
+            <div id="tuNoAdminPassWarn" style="display:none; margin-bottom:12px; padding:9px 12px; border-radius:9px; background:rgba(245,158,11,0.14); border:1px solid rgba(245,158,11,0.4); color:#fde68a; font-size:12.5px;">
+              提示：当前管理员密码为空（免登录模式），需先在「DLNA / Kodi / 访问」里设置管理员密码后，临时用户验证才会生效。
+            </div>
+            <div class="field">
+              <label>新增临时用户（实时明文写入 config.ini 的 <code>[temp_users]</code>）</label>
+              <div class="grid-2" style="margin-bottom:8px;">
+                <input id="tuUsername" class="input" type="text" placeholder="用户名（2-32位，如 guest1）">
+                <div class="input-group">
+                  <input id="tuPassword" class="input" type="text" placeholder="密码（4-64位）">
+                  <button type="button" class="btn btn-secondary btn-sm" id="btnTuGenPw">随机</button>
+                </div>
+              </div>
+              <div class="grid-2" style="margin-bottom:8px;">
+                <select id="tuDurationPreset" class="select" style="width:100%;">
+                  <option value="1h">有效期：1 小时</option>
+                  <option value="6h">有效期：6 小时</option>
+                  <option value="1d">有效期：1 天</option>
+                  <option value="3d">有效期：3 天</option>
+                  <option value="7d" selected>有效期：7 天</option>
+                  <option value="30d">有效期：30 天</option>
+                  <option value="forever">永久有效（不限期）</option>
+                  <option value="custom">自定义截止日期时间...</option>
+                </select>
+                <input id="tuNote" class="input" type="text" placeholder="备注（可选，如 朋友试看）">
+              </div>
+              <div id="tuCustomExpWrap" style="display:none; margin-bottom:8px;">
+                <input id="tuCustomExp" class="input" type="datetime-local">
+              </div>
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                <span class="field-hint" style="margin:0;">临时用户仅可浏览与播放（含转码/字幕），无权修改设置、刮削或导出备份；到期或删除立即失效。</span>
+                <button type="button" class="btn btn-primary btn-sm" id="btnTuAdd">新增临时用户</button>
+              </div>
+            </div>
+            <hr style="border:none; border-top:1px solid var(--border); margin:14px 0 12px;">
+            <div class="field" style="margin-bottom:0;">
+              <label>已创建的临时用户</label>
+              <div id="tuList" class="tu-list">
+                <div class="field-hint">暂无临时用户</div>
+              </div>
             </div>
           </div>
         </div>

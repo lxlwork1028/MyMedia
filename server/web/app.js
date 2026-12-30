@@ -11,6 +11,9 @@
     sort: 'added_desc',
     isLocal: false,
     authEnabled: false,
+    role: 'admin',
+    username: '',
+    expiresAt: '',
     facets: null,
     mediaDirs: [],
     actorsList: [],
@@ -125,6 +128,10 @@
     try {
       const d = await api('/api/status');
       st.isLocal = !!d.is_local;
+      st.role = d.role || 'admin';
+      st.username = d.username || '';
+      st.expiresAt = d.expires_at || '';
+      applyRoleUi();
       $('sideVersion').textContent = 'MyMedia v' + (d.version || '1.0');
       const s = d.stats || {};
       $('cntAll').textContent = s.total || 0;
@@ -142,7 +149,10 @@
       $('txtDlna').textContent = dlna.active ? 'DLNA 运行中' : (dlna.enabled ? 'DLNA 冲突' : 'DLNA 关闭');
 
       const sr = d.scanner || {};
-      if (sr.scanning) $('sideProgress').textContent = '正在扫描目录...';
+      if (st.role === 'temp') {
+        const expText = st.expiresAt ? `到期：${st.expiresAt}` : '永久有效';
+        $('sideProgress').textContent = `临时账号 ${st.username} · ${expText}`;
+      } else if (sr.scanning) $('sideProgress').textContent = '正在扫描目录...';
       else if (sr.scraping) $('sideProgress').textContent = `正在刮削：${sr.current_item}（队列 ${sr.queue_size}）`;
       else if (sr.queue_size > 0) $('sideProgress').textContent = `刮削队列剩余 ${sr.queue_size} 部`;
       else $('sideProgress').textContent = sr.last_scan_summary || `已索引 ${s.total || 0} 部 · ${fmtBytes(s.total_bytes)}`;
@@ -215,7 +225,7 @@
     st.selectedActorIds.forEach(id => { if (!validIds.has(id)) st.selectedActorIds.delete(id); });
 
     $('viewSub').textContent = `共 ${actors.length} 位演员（${st.mergeMode ? '请勾选要合并的同一个人' : '点击查看TA的全部作品'}）`;
-    if (actors.length >= 1) {
+    if (actors.length >= 1 && st.role !== 'temp') {
       $('viewExtraActions').innerHTML = st.mergeMode
         ? `<button class="btn btn-secondary btn-sm" id="btnCancelMerge">退出合并模式</button>`
         : `<button class="btn btn-secondary btn-sm" id="btnToggleMerge">合并重复演员</button>`;
@@ -306,7 +316,7 @@
             ${aliasLine}
           </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            ${actorObj ? '<button class="btn btn-secondary btn-sm" id="btnRenameActor">重命名 / 别名</button>' : ''}
+            ${actorObj && st.role !== 'temp' ? '<button class="btn btn-secondary btn-sm" id="btnRenameActor">重命名 / 别名</button>' : ''}
             <button class="btn btn-secondary btn-sm" id="btnBackActors">返回全部演员</button>
           </div>
         </div>
@@ -432,6 +442,7 @@
               <div class="detail-meta-row">${metaItems.join('')}</div>
               <div class="detail-actions">
                 <button class="btn btn-primary" id="btnPlayNow">${m.last_position > 10 ? `继续播放 (${fmtSec(m.last_position)})` : '立即播放'}</button>
+                ${st.role !== 'temp' ? `
                 <button class="btn btn-secondary btn-sm btn-fav${m.is_favorite ? ' active' : ''}" id="btnToggleFav">${m.is_favorite ? '♥ 已收藏' : '♡ 收藏'}</button>
                 <button class="btn btn-secondary btn-sm" id="btnRescrape">重新刮削</button>
                 <button class="btn btn-secondary btn-sm" id="btnTranslateOne">翻译为中文</button>
@@ -441,12 +452,13 @@
                 <button class="btn btn-secondary btn-sm" id="btnImportInfo">导入NFO/JSON</button>
                 <button class="btn btn-secondary btn-sm" id="btnUploadSub">导入字幕</button>
                 <button class="btn btn-secondary btn-sm" id="btnUploadPoster">更换封面</button>
+                ` : ''}
                 <button class="btn btn-secondary btn-sm" id="btnCopyStream">复制直链</button>
-                ${m.is_faststart === false ? '<button class="btn btn-secondary btn-sm" id="btnFaststartOne">优化秒开</button>' : ''}
+                ${m.is_faststart === false && st.role !== 'temp' ? '<button class="btn btn-secondary btn-sm" id="btnFaststartOne">优化秒开</button>' : ''}
                 ${m.has_subtitle ? '<button class="btn btn-secondary btn-sm" id="btnCopySubUrl">复制字幕链接</button>' : ''}
                 ${m.has_subtitle ? `<a class="btn btn-secondary btn-sm" href="${esc(m.playlist_url)}" style="text-decoration:none;">带字幕 M3U</a>` : ''}
                 ${m.has_subtitle ? `<a class="btn btn-ghost btn-sm" href="${esc(m.subtitle_srt_url)}?download=1" style="text-decoration:none;">下载字幕</a>` : ''}
-                ${st.isLocal ? '<button class="btn btn-ghost btn-sm" id="btnOpenMovieDir">打开目录</button>' : ''}
+                ${st.isLocal && st.role !== 'temp' ? '<button class="btn btn-ghost btn-sm" id="btnOpenMovieDir">打开目录</button>' : ''}
               </div>
               ${m.has_subtitle ? `<div style="margin-bottom:6px; font-size:12px; color:#6ee7b7;">已挂载中文字幕${m.subtitle_source ? `（来源：${esc(m.subtitle_source)}）` : ''}</div>` : ''}
               ${m.is_faststart === true ? '<div style="margin-bottom:10px; font-size:12px; color:#93c5fd;">MP4 索引已优化（moov 在文件头，支持秒开）</div>' : (m.is_faststart === false ? '<div style="margin-bottom:10px; font-size:12px; color:#fcd34d;">MP4 moov 索引在文件末尾，点击「优化秒开」可无损移至文件头</div>' : '')}
@@ -469,23 +481,25 @@
 
       $('btnCloseDetail').onclick = () => $('detailModal').classList.remove('open');
       $('btnPlayNow').onclick = () => startPlayer(m);
-      $('btnToggleFav').onclick = async () => {
-        const b = $('btnToggleFav');
-        b.disabled = true;
-        try {
-          const r = await api(`/api/movies/${m.id}/favorite`, { method: 'POST', body: {} });
-          m.is_favorite = !!r.is_favorite;
-          b.classList.toggle('active', m.is_favorite);
-          b.textContent = m.is_favorite ? '♥ 已收藏' : '♡ 收藏';
-          toast(m.is_favorite ? '已加入收藏' : '已取消收藏', 'ok');
-          loadStatus();
-          render();
-        } catch (err) {
-          toast(err.message, 'err');
-        } finally {
-          b.disabled = false;
-        }
-      };
+      if ($('btnToggleFav')) {
+        $('btnToggleFav').onclick = async () => {
+          const b = $('btnToggleFav');
+          b.disabled = true;
+          try {
+            const r = await api(`/api/movies/${m.id}/favorite`, { method: 'POST', body: {} });
+            m.is_favorite = !!r.is_favorite;
+            b.classList.toggle('active', m.is_favorite);
+            b.textContent = m.is_favorite ? '♥ 已收藏' : '♡ 收藏';
+            toast(m.is_favorite ? '已加入收藏' : '已取消收藏', 'ok');
+            loadStatus();
+            render();
+          } catch (err) {
+            toast(err.message, 'err');
+          } finally {
+            b.disabled = false;
+          }
+        };
+      }
       $('btnCopyStream').onclick = () => copyText(m.stream_url || (location.origin + '/api/stream/' + m.id));
       if ($('btnFaststartOne')) {
         $('btnFaststartOne').onclick = async () => {
@@ -504,47 +518,53 @@
       if ($('btnCopySubUrl')) {
         $('btnCopySubUrl').onclick = () => copyText(m.subtitle_srt_url || (location.origin + '/api/subtitle/' + m.id + '.srt'));
       }
-      $('btnRescrape').onclick = async () => {
-        const b = $('btnRescrape');
-        b.disabled = true; b.textContent = '刮削中...';
-        try {
-          const r = await api(`/api/movies/${m.id}/scrape`, { method: 'POST', body: {} });
-          toast(r.message, 'ok');
-          loadStatus(); loadFacets(); render(); openDetail(m.id);
-        } catch (err) {
-          toast(err.message, 'err');
-          b.disabled = false; b.textContent = '重新刮削';
-        }
-      };
-      $('btnTranslateOne').onclick = async () => {
-        const b = $('btnTranslateOne');
-        b.disabled = true; b.textContent = '翻译中...';
-        try {
-          const r = await api(`/api/movies/${m.id}/translate`, { method: 'POST', body: { force: true } });
-          toast(r.message, 'ok');
-          loadStatus(); loadFacets(); render(); openDetail(m.id);
-        } catch (err) {
-          toast(err.message, 'err');
-          b.disabled = false; b.textContent = '翻译为中文';
-        }
-      };
-      $('btnPickCand').onclick = () => openCandidates(m);
-      $('btnEditMeta').onclick = () => openEdit(m);
-      $('btnImportInfo').onclick = () => $('infoFileInput').click();
-      $('btnUploadSub').onclick = () => $('subFileInput').click();
-      $('btnUploadPoster').onclick = () => $('posterFileInput').click();
-      $('btnScrapeSub').onclick = async () => {
-        const b = $('btnScrapeSub');
-        b.disabled = true; b.textContent = '搜寻字幕中...';
-        try {
-          const r = await api(`/api/movies/${m.id}/scrape-subtitle`, { method: 'POST', body: { force: true } });
-          toast(r.message, 'ok');
-          loadStatus(); render(); openDetail(m.id);
-        } catch (err) {
-          toast(err.message, 'err');
-          b.disabled = false; b.textContent = m.has_subtitle ? '重刮字幕' : '刮削中文字幕';
-        }
-      };
+      if ($('btnRescrape')) {
+        $('btnRescrape').onclick = async () => {
+          const b = $('btnRescrape');
+          b.disabled = true; b.textContent = '刮削中...';
+          try {
+            const r = await api(`/api/movies/${m.id}/scrape`, { method: 'POST', body: {} });
+            toast(r.message, 'ok');
+            loadStatus(); loadFacets(); render(); openDetail(m.id);
+          } catch (err) {
+            toast(err.message, 'err');
+            b.disabled = false; b.textContent = '重新刮削';
+          }
+        };
+      }
+      if ($('btnTranslateOne')) {
+        $('btnTranslateOne').onclick = async () => {
+          const b = $('btnTranslateOne');
+          b.disabled = true; b.textContent = '翻译中...';
+          try {
+            const r = await api(`/api/movies/${m.id}/translate`, { method: 'POST', body: { force: true } });
+            toast(r.message, 'ok');
+            loadStatus(); loadFacets(); render(); openDetail(m.id);
+          } catch (err) {
+            toast(err.message, 'err');
+            b.disabled = false; b.textContent = '翻译为中文';
+          }
+        };
+      }
+      if ($('btnPickCand')) $('btnPickCand').onclick = () => openCandidates(m);
+      if ($('btnEditMeta')) $('btnEditMeta').onclick = () => openEdit(m);
+      if ($('btnImportInfo')) $('btnImportInfo').onclick = () => $('infoFileInput').click();
+      if ($('btnUploadSub')) $('btnUploadSub').onclick = () => $('subFileInput').click();
+      if ($('btnUploadPoster')) $('btnUploadPoster').onclick = () => $('posterFileInput').click();
+      if ($('btnScrapeSub')) {
+        $('btnScrapeSub').onclick = async () => {
+          const b = $('btnScrapeSub');
+          b.disabled = true; b.textContent = '搜寻字幕中...';
+          try {
+            const r = await api(`/api/movies/${m.id}/scrape-subtitle`, { method: 'POST', body: { force: true } });
+            toast(r.message, 'ok');
+            loadStatus(); render(); openDetail(m.id);
+          } catch (err) {
+            toast(err.message, 'err');
+            b.disabled = false; b.textContent = m.has_subtitle ? '重刮字幕' : '刮削中文字幕';
+          }
+        };
+      }
       if ($('btnOpenMovieDir')) {
         $('btnOpenMovieDir').onclick = () => api('/api/open-folder', { method: 'POST', body: { path: m.file_path } }).catch(e => toast(e.message, 'err'));
       }
@@ -1075,6 +1095,8 @@
         `方式2 (M3U 播放列表)：${stRes.playlist_url}\n` +
         `局域网 Web 地址：${lan || location.origin}`;
       $('scanLogsBox').textContent = ((stRes.scanner || {}).logs || []).join('\n') || '暂无日志';
+      $('tuNoAdminPassWarn').style.display = s.server.access_password ? 'none' : 'block';
+      await loadTempUsers();
     } catch (err) { toast(err.message, 'err'); }
   }
 
@@ -1198,6 +1220,164 @@
       b.disabled = false;
     }
   };
+
+  // ---------- Temp Users ----------
+  function applyRoleUi() {
+    const isTemp = st.role === 'temp';
+    const hideIds = ['btnScan', 'btnScrapeAll', 'btnScrapeSubs', 'btnTranslateAll', 'btnOpenSettings'];
+    hideIds.forEach(id => {
+      const el = $(id);
+      if (el) el.style.display = isTemp ? 'none' : '';
+    });
+    const sa = document.querySelector('.side-actions');
+    if (sa) sa.style.display = isTemp ? 'none' : '';
+  }
+
+  function calcPresetExpiresAt(preset) {
+    if (preset === 'forever') return '';
+    if (preset === 'custom') return ($('tuCustomExp').value || '').replace('T', ' ').trim();
+    const hoursMap = { '1h': 1, '6h': 6, '1d': 24, '3d': 72, '7d': 168, '30d': 720 };
+    const hrs = hoursMap[preset] || 168;
+    const d = new Date(Date.now() + hrs * 3600 * 1000);
+    const pad = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  function renderTempUsers(users) {
+    const box = $('tuList');
+    if (!box) return;
+    if (!users || !users.length) {
+      box.innerHTML = '<div class="field-hint">暂无临时用户</div>';
+      return;
+    }
+    const statusMap = {
+      active: { label: '生效中', cls: 'tu-status-active' },
+      expired: { label: '已过期', cls: 'tu-status-expired' },
+      disabled: { label: '已禁用', cls: 'tu-status-disabled' },
+    };
+    box.innerHTML = users.map(u => {
+      const s = statusMap[u.status] || statusMap.active;
+      const exp = u.expires_at ? `有效期至 ${esc(u.expires_at)}` : '永久有效';
+      const note = u.note ? ` · 备注：${esc(u.note)}` : '';
+      const toggleLabel = u.enabled ? '禁用' : '启用';
+      return `
+        <div class="tu-item" data-tu-name="${esc(u.username)}">
+          <div class="tu-info">
+            <div class="tu-head">
+              <span>${esc(u.username)}</span>
+              <span class="badge ${s.cls}">${s.label}</span>
+            </div>
+            <div class="tu-meta">密码：<code>${esc(u.password)}</code> · ${exp}${note}</div>
+          </div>
+          <div class="tu-actions">
+            <button type="button" class="btn btn-secondary btn-sm" data-tu-copy="${esc(u.username)}" data-tu-pw="${esc(u.password)}" data-tu-exp="${esc(u.expires_at || '')}">复制</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-tu-extend="${esc(u.username)}" data-tu-exp="${esc(u.expires_at || '')}">+7天</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-tu-toggle="${esc(u.username)}" data-tu-en="${u.enabled ? '0' : '1'}">${toggleLabel}</button>
+            <button type="button" class="btn btn-danger-outline btn-sm" data-tu-del="${esc(u.username)}">删除</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  async function loadTempUsers() {
+    try {
+      const r = await api('/api/temp-users');
+      renderTempUsers(r.users || []);
+    } catch (err) {
+      if ($('tuList')) $('tuList').innerHTML = `<div class="field-hint" style="color:#fda4af;">加载失败：${esc(err.message)}</div>`;
+    }
+  }
+
+  $('tuDurationPreset').addEventListener('change', () => {
+    $('tuCustomExpWrap').style.display = $('tuDurationPreset').value === 'custom' ? 'block' : 'none';
+  });
+
+  $('btnTuGenPw').onclick = () => {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+    let pw = '';
+    const arr = new Uint32Array(8);
+    if (window.crypto && crypto.getRandomValues) crypto.getRandomValues(arr);
+    for (let i = 0; i < 8; i++) pw += chars[(arr[i] || Math.floor(Math.random() * 1e6)) % chars.length];
+    $('tuPassword').value = pw;
+  };
+
+  $('btnTuAdd').onclick = async () => {
+    const username = $('tuUsername').value.trim();
+    const password = $('tuPassword').value;
+    const preset = $('tuDurationPreset').value;
+    const expires_at = calcPresetExpiresAt(preset);
+    const note = $('tuNote').value.trim();
+    if (preset === 'custom' && !expires_at) {
+      toast('请选择自定义过期时间', 'err');
+      return;
+    }
+    const b = $('btnTuAdd');
+    b.disabled = true;
+    try {
+      const r = await api('/api/temp-users', {
+        method: 'POST',
+        body: { username, password, expires_at, note, enabled: true },
+      });
+      toast(r.message, 'ok');
+      $('tuUsername').value = '';
+      $('tuPassword').value = '';
+      $('tuNote').value = '';
+      renderTempUsers(r.users || []);
+    } catch (err) {
+      toast(err.message, 'err');
+    } finally {
+      b.disabled = false;
+    }
+  };
+
+  $('tuList').addEventListener('click', async (e) => {
+    const cp = e.target.closest('[data-tu-copy]');
+    if (cp) {
+      const u = cp.getAttribute('data-tu-copy');
+      const p = cp.getAttribute('data-tu-pw');
+      const ex = cp.getAttribute('data-tu-exp');
+      copyText(`地址：${location.origin}\n账号：${u}\n密码：${p}\n有效期：${ex ? ex : '永久'}`);
+      return;
+    }
+    const ext = e.target.closest('[data-tu-extend]');
+    if (ext) {
+      const u = ext.getAttribute('data-tu-extend');
+      const curExp = (ext.getAttribute('data-tu-exp') || '').replace(' ', 'T');
+      const curMs = curExp ? Date.parse(curExp) : NaN;
+      const baseMs = (!isNaN(curMs) && curMs > Date.now()) ? curMs : Date.now();
+      const d = new Date(baseMs + 7 * 24 * 3600 * 1000);
+      const pad = n => String(n).padStart(2, '0');
+      const nextExp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      try {
+        const r = await api(`/api/temp-users/${encodeURIComponent(u)}`, { method: 'PUT', body: { expires_at: nextExp, enabled: true } });
+        toast(`已将「${u}」有效期延至 ${nextExp}`, 'ok');
+        renderTempUsers(r.users || []);
+      } catch (err) { toast(err.message, 'err'); }
+      return;
+    }
+    const tg = e.target.closest('[data-tu-toggle]');
+    if (tg) {
+      const u = tg.getAttribute('data-tu-toggle');
+      const en = tg.getAttribute('data-tu-en') === '1';
+      try {
+        const r = await api(`/api/temp-users/${encodeURIComponent(u)}`, { method: 'PUT', body: { enabled: en } });
+        toast(en ? `已启用「${u}」` : `已禁用「${u}」（当前会话已立即踢出）`, 'ok');
+        renderTempUsers(r.users || []);
+      } catch (err) { toast(err.message, 'err'); }
+      return;
+    }
+    const dl = e.target.closest('[data-tu-del]');
+    if (dl) {
+      const u = dl.getAttribute('data-tu-del');
+      if (!confirm(`确定删除临时用户「${u}」吗？删除后该账号当前登录会立即失效。`)) return;
+      try {
+        const r = await api(`/api/temp-users/${encodeURIComponent(u)}`, { method: 'DELETE' });
+        toast(r.message, 'ok');
+        renderTempUsers(r.users || []);
+      } catch (err) { toast(err.message, 'err'); }
+    }
+  });
 
   $('btnShutdown').onclick = async () => {
     if (!confirm('确定要退出影音库服务吗？')) return;
@@ -1475,12 +1655,16 @@
   }
 
   async function init() {
-    const auth = await fetch('/api/auth/status').then(r => r.json()).catch(() => ({ initialized: true, auth_enabled: false, authenticated: true }));
+    const auth = await fetch('/api/auth/status').then(r => r.json()).catch(() => ({ initialized: true, auth_enabled: false, authenticated: true, role: 'admin' }));
     if (auth.initialized === false) {
       location.href = '/setup';
       return;
     }
     st.authEnabled = !!auth.auth_enabled;
+    st.role = auth.role || 'admin';
+    st.username = auth.username || '';
+    st.expiresAt = auth.expires_at || '';
+    applyRoleUi();
     $('btnLogout').style.display = auth.auth_enabled ? 'inline-flex' : 'none';
     if (auth.auth_enabled && !auth.authenticated) {
       location.href = '/login';

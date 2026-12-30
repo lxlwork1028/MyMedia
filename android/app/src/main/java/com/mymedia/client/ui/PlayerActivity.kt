@@ -20,6 +20,7 @@ import android.widget.SeekBar
 import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -182,6 +183,39 @@ class PlayerActivity : AppCompatActivity() {
                 if (p.isPlaying) p.pause() else p.play()
                 resetAutoHide()
             }
+        }
+        b.btnRewind30.setOnClickListener { skipBy(-30_000L) }
+        b.btnRewind10.setOnClickListener { skipBy(-10_000L) }
+        b.btnForward10.setOnClickListener { skipBy(10_000L) }
+        b.btnForward30.setOnClickListener { skipBy(30_000L) }
+
+        // Keep bottom panel & seekbar safely above gesture navigation bar and away from cutouts
+        val dp = resources.displayMetrics.density
+        val minBottomPx = (26f * dp).toInt()
+        val minSidePx = (20f * dp).toInt()
+        ViewCompat.setOnApplyWindowInsetsListener(b.bottomCtrlBar) { v, insets ->
+            val bars = insets.getInsetsIgnoringVisibility(
+                WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            v.setPadding(
+                maxOf(minSidePx, bars.left + (10f * dp).toInt()),
+                (18f * dp).toInt(),
+                maxOf(minSidePx, bars.right + (10f * dp).toInt()),
+                maxOf(minBottomPx, bars.bottom + (16f * dp).toInt()),
+            )
+            insets
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(b.topCtrlBar) { v, insets ->
+            val bars = insets.getInsetsIgnoringVisibility(
+                WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            v.setPadding(
+                maxOf((12f * dp).toInt(), bars.left + (8f * dp).toInt()),
+                maxOf((12f * dp).toInt(), bars.top),
+                maxOf((12f * dp).toInt(), bars.right + (8f * dp).toInt()),
+                (18f * dp).toInt(),
+            )
+            insets
         }
         b.btnSubtitle.setOnClickListener {
             subtitleOn = !subtitleOn
@@ -382,6 +416,26 @@ class PlayerActivity : AppCompatActivity() {
         exo.setMediaItem(itemBuilder.build())
         exo.prepare()
         exo.playWhenReady = true
+    }
+
+    private fun skipBy(deltaMs: Long) {
+        val exo = player ?: return
+        val dur = exo.duration
+        val next = if (dur > 0) {
+            (exo.currentPosition + deltaMs).coerceIn(0L, dur)
+        } else {
+            (exo.currentPosition + deltaMs).coerceAtLeast(0L)
+        }
+        exo.seekTo(next)
+        val absMs = next + (hlsOffsetSec * 1000.0).toLong()
+        b.tvCurTime.text = Formatters.timeMs(absMs)
+        if (dur > 0) {
+            b.seekBar.progress = ((next * 1000L) / dur).toInt().coerceIn(0, 1000)
+        }
+        val secLabel = kotlin.math.abs(deltaMs / 1000L)
+        val prefix = if (deltaMs < 0) "快退 ${secLabel} 秒" else "快进 ${secLabel} 秒"
+        showHud("$prefix · ${Formatters.timeMs(absMs)}")
+        resetAutoHide()
     }
 
     private fun showQualityMenu() {
